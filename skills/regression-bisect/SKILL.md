@@ -3,7 +3,7 @@
 ## Metadata
 
 - **Name:** eml-regression-bisector
-- **Version:** 0.3.5
+- **Version:** 0.3.7
 - **实现形式:** 纯 agent 指令（无 Python 脚本），agent 读完本文件后直接用工具执行
 
 ---
@@ -21,9 +21,39 @@
 
 ---
 
-## 🔴 五条最高优先级铁律（凌驾于全流程之上）
+## 🔴 六条最高优先级铁律（凌驾于全流程之上）
 
-这五条规则的优先级高于本文件里任何 subsystem_map、keyword 打分、crash 栈推断。当它们与后续任何 Step 的启发式判断冲突时，**以这五条为准**。
+这六条规则的优先级高于本文件里任何 subsystem_map、keyword 打分、crash 栈推断。当它们与后续任何 Step 的启发式判断冲突时，**以这六条为准**。
+
+---
+
+### 🚨 铁律门禁（FAIL-FAST GATE）：任一铁律未成功执行 → 立即报错退出并通知用户
+
+**这是凌驾于全部六条铁律之上的元规则。** 六条铁律中**只要有一条无法成功执行**（不是"执行后结论为空"，而是"该执行的动作做不了 / 没做 / 被外部错误挡住"），**MUST 立即停止，不得继续后续 Step，不得输出任何最终报告或 culprit 结论**，而是向用户报错退出。
+
+**判定每条铁律是否"成功执行"的硬标准：**
+
+| 铁律 | 成功执行的标准 | 未成功的典型情况（= 必须报错退出） |
+|---|---|---|
+| 铁律 1 | 已从 `output_<JIRA_ID>/` 或 JIRA LEDA comment 读到并逐字提取 LEDA 权威判定 | LEDA 输出目录不存在/读不到，且 JIRA comment 也拉不到 |
+| 铁律 2 | 已 checkout 嫌疑 package 并定位到具体 commit SHA + 确认在 HEAD | package checkout 失败 / GitFarm READ 拒绝 / 找不到对应 commit |
+| **铁律 3** | **已用 `code.amazon.com/version-sets/.../revisions/<BAD>?previous=<GOOD>&previous_vs=...` 成功拿到 good→bad 的 VS diff 并逐包判定** | **拿不到 VS diff（KBITS 401 不是放弃理由，必须改用 code.amazon.com revision URL；若该 URL 也失败 → 报错退出）** |
+| 铁律 4 | 已对全部 source-change 包全量分 tier（可复现脚本，落盘） | 只扫了 LEDA 相关的名字，没全量分 tier |
+| 铁律 5 | crash 栈每个组件都在 diff 窗口显式反查并标注命中/未命中 | 读了栈但没回 diff 里逐个反查 |
+| **铁律 6** | **窗口内每一个 source-change 包都已点开读过真实 commit diff（含 meta/product 包）** | **只按包名/keyword 打分就跳过某包的 commit 内容；因"看起来是 version-only 胶水/meta 包"而没读其 diff** |
+
+**报错退出时 MUST 向用户明确说明（缺一不可）：**
+1. **哪一条铁律没能成功执行**（铁律编号 + 名称）；
+2. **具体卡在什么**（原始错误信息，如 `GitFarmException ... no READ access`、`KBITS 401`、`output 目录不存在`）；
+3. **解锁需要什么**（用户要提供的输入或要执行的动作，如"提供 good/bad revision 号"、"授予 package READ 权限"、"确认 LEDA 已跑过并给出 output 目录"）；
+4. **当前已完成到哪一步**（哪些铁律已满足，哪些未满足）。
+
+**MUST NOT：**
+- ❌ 禁止在任一铁律未成功执行时，用"降级 / 兜底 / 推测"的方式继续产出 culprit 结论（这正是 BOC-2564 的教训：KBITS 401 后跳过铁律 3 的 VS diff，只靠 LEDA 推测，给出了被真机推翻的错误结论）。
+- ❌ 禁止把"外部错误挡住了某条铁律"当作可以静默跳过的理由——必须显式报错退出并通知用户，由用户决定如何解锁。
+- ❌ 唯一的例外是铁律 1 文档里写明的"LEDA 结论确实缺失时的兜底"：只有当 output 目录和 JIRA comment 都确认无 LEDA 结论时，才允许回退到自主打分流程，且必须在报告里显式标注——但即便如此，铁律 3（VS diff）仍然必须成功执行，不受此例外豁免。
+
+---
 
 ### 铁律 1：LEDA triage 的结论是权威，不是"信号之一"
 
@@ -151,10 +181,28 @@ LEDA triage 和两个 build 之间的 VS diff 是**两个独立的证据源**，
 - ❌ 禁止读完 crash 栈后不做栈组件 → diff 的逐一反查就进入打分。
 - ❌ 禁止因为某栈组件"是底层基础设施库"（如 Mesa）就不在 diff 里查它——查了确认无 source change（如 tree hash 相同）是合格结论，不查是不合格。
 
-### 报告覆盖率自检（配合铁律 4/5，报告末尾 MUST 打印）
+### 铁律 6：窗口内每一个 source-change 包，都必须点开读真实的 commit diff——meta / product 包尤其不许因"看起来是胶水"而跳过
+
+这条铁律存在的原因是一个真实教训（BOC-2564 复盘）：拿到 1577→1578 真实 VS diff 后，24 个 source-change 包里 `VegaMetaBrioche` 明明在列（`d8493fd6 → 14bc97e1`），但 agent 按**包名**主观归类——`MultimodalClocks`/`AlexaMediaHomeVega` 名字像 home 就去追，`VegaMetaBrioche` 被下意识当成"版本联动的 meta 胶水包"**直接跳过没读它的 commit**。结果真正的根因（CR-310576544：一行 `component-id: com.amazon.hl.oobe.main → com.amazon.oobe.efd.nhl.vega.main`，把开机 OOBE 从原生切到 UDS nhl app）被漏掉数轮，先后错误 revert 了两个无关的 MultimodalClocks commit，dry-run build 刷机全部无效。**而那句 config 改动，只要点开 `14bc97e1` 的 diff 一眼就是元凶。**
+
+核心认知：**meta / product / recipe 包的一行 config 改动，往往是整个窗口里最高杠杆的改动**——它决定"开机跑哪个 app / 装哪个包 / 用哪条路径 / 打哪个 build flag"。包名"看起来像打包胶水"绝不代表内容无关；恰恰相反，`VegaMeta*` / `*Recipe*` / `*Build*` / `factory-default-components.conf` 这类改动改的常是**系统组装层**，比业务代码包的影响面更大。
+
+**MUST：**
+1. **铁律 4 的"全量分 tier"不等于"读过 commit"。** 分 tier 是用 keyword/subsystem/crash-path 对**包名**打分；铁律 6 要求对**每一个 source-change 包**真正用 `ReadInternalWebsites` 点开 `commits/<SHA>` 读其**实际 diff 内容**（改了哪些文件、哪几行）。两者是独立动作，缺一不可。
+2. **meta / product / recipe / build 包（`VegaMeta*`、`*Recipe*`、`VegaBuild*`、含 `.conf`/`.bbappend`/`Config` 改动的包）MUST 全部点开读 diff，不许以"version-only 联动 / 元包胶水"为由跳过。** 一个被标为 version-only 之外的 source-change，就必然有真实文件改动，必须看。
+3. **读每个包的 diff 时，MUST 问一句："这个改动是否改变了'跑哪个 app / 装哪个包 / 走哪条路径 / 打哪个 flag'？"** 若是 → 强制进 HIGH tier 并入深度分析集（与铁律 4/5 一致），无论它的 keyword 打分多低。
+4. **把设备实测证据反查回 commit（BOC-2564 核心教训）：** 若已有设备/journald 证据指向某个运行时事实（如"开机跑的是 `com.amazon.oobe.efd.nhl.vega` 而非 `com.amazon.hl.oobe`"、"连不上 `com.amazon.power.service`"、"`com.amazon.dshs` not in package cache"），MUST 在 VS diff 里**反查"是哪个 commit 造成了这个运行时事实"**——例如"谁在窗口内把 launcher 切到了 nhl app"。设备证据与 diff 必须双向对接，不许只拿设备证据去猜、却不回 diff 找那个改动的 commit。
+
+**MUST NOT：**
+- ❌ 禁止只凭包名/keyword 打分，就对任何 source-change 包"评估为无关"而不读它的真实 commit diff。
+- ❌ 禁止因为是 `VegaMeta*` / product / recipe 元包就假设"只是版本号联动"而跳过——这正是 BOC-2564 漏掉 CR-310576544 的直接原因。
+- ❌ 禁止在手握"设备跑的是 X app / 连不上 Y service"这类铁证时，不回 VS diff 反查"是哪个 commit 把路径切成这样的"。
+
+### 报告覆盖率自检（配合铁律 4/5/6，报告末尾 MUST 打印）
 
 报告结尾 **MUST** 附一个覆盖率自检小节，任一项缺失 = 报告标注"不完整"，禁止给"完成"结论：
-- source-change 总数 = N；已全量分 tier：是/否；分 tier 计数等式是否成立。
+- source-change 总数 = N；**每个 source-change 包是否都已点开读过真实 commit diff（铁律 6）：是/否**；其中 meta/product/recipe 包逐一列出并标注"已读 diff"。
+- 已全量分 tier：是/否；分 tier 计数等式是否成立。
 - 深度分析集（Top 5 ∪ LEDA 点名 ∪ 栈命中）逐包列出，标注每个"已 commit-level 深读 / 未深读（原因）"。
 - crash 栈组件清单，逐个标注"已在 diff 反查：命中 <pkg> / 未命中"。
 - 因 context 预算未深挖的包名（如有）。
@@ -1707,5 +1755,7 @@ VS diff 中 "Removed" 的包如果同时有同名/类似名的 "Added" 或 sourc
 | **v0.3.2** | 两条最高优先级铁律：LEDA triage 结论为权威（不被 subsystem/keyword 打分推翻）+ 必须落地到可 revert 的 commit SHA | ✅ 已完成 |
 | **v0.3.3** | 铁律 3：LEDA 结论与 good→bad VS diff 必须双管齐下、交叉验证；`在 HEAD 里` ≠ `在窗口里`；按嫌疑度输出并标注证据来源（BOC-2517 教训） | ✅ 已完成 |
 | **v0.3.4** | 铁律 4（全量分 tier 强制 + 关联度 Top 5 深度分析，LEDA 点名/栈命中强制并入）+ 铁律 5（crash 栈组件逐一在 diff 反查、命中/未命中都标注）+ 报告覆盖率自检（BOC-2517 第二次复盘：漏筛 Rive/FastImage 教训） | ✅ 已完成 |
-| **v0.3.5** | 铁律 1 红线：LEDA 的"排除 / enabler"标注只降可信度、绝不缩小深度分析集；crash 栈命中包（含最内层基础设施库 Mesa/Panfrost/Skia）强制深挖，Step 17 infra-vs-consumer 降为待验证假设（BOC-2517 第三次复盘：真 culprit CR-301739468 / VegaMetaAmazonGraphics AFBC/mesa-26.1 教训） | ✅ 当前版本 |
+| **v0.3.5** | 铁律 1 红线：LEDA 的"排除 / enabler"标注只降可信度、绝不缩小深度分析集；crash 栈命中包（含最内层基础设施库 Mesa/Panfrost/Skia）强制深挖，Step 17 infra-vs-consumer 降为待验证假设（BOC-2517 第三次复盘：真 culprit CR-301739468 / VegaMetaAmazonGraphics AFBC/mesa-26.1 教训） | ✅ 已完成 |
+| **v0.3.6** | 🚨 铁律门禁（FAIL-FAST GATE）：五条铁律中任一条无法成功执行即立即报错退出、禁止输出任何 culprit 结论，并向用户说明哪条铁律卡住/原始错误/解锁所需/已完成进度；KBITS 401 不再是跳过 VS diff 的理由（BOC-2564 教训：401 后跳过铁律 3，仅凭 LEDA 推测给出被真机推翻的错误结论） | ✅ 已完成 |
+| **v0.3.7** | 新增**铁律 6**：窗口内每一个 source-change 包都必须点开读真实 commit diff，meta/product/recipe 包尤其不许因"看起来是 version-only 胶水"而跳过；"全量分 tier"(铁律 4) ≠ "读过 commit"；设备实测证据 MUST 反查回"是哪个 commit 造成这个运行时事实"。门禁与覆盖率自检同步纳入铁律 6（BOC-2564 复盘：按包名跳过 VegaMetaBrioche，漏掉一行切 OOBE launcher 的真根因 CR-310576544，误 revert 两个无关 MultimodalClocks commit） | ✅ 当前版本 |
 | v0.4 | 自动触发 build 验证 + KBITS 集成 + 更多平台支持 | 待规划 |

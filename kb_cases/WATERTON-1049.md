@@ -15,19 +15,32 @@ role: Owner（JIRA reporter + assignee 均为 Xi Cao / caoxicz）
 status: 根因 = 本票不负责定位 illegal-gain 产生根因（属 block-write 等其他 pillar）；修复 = 设计完成（spec 形式），实现未开始；JIRA 状态「开放」（截至 2026-10-29）
 fix_nature: 检测 / 可观测性设计（既非 root-fix，也非 mitigation；mitigation 由 block-write pillar 负责）
 period: 2026-09-20 建票 → 2026-09-28 设计 spec 成稿 → 仍「开放」（未合入 / 未关票）
-links:
-  jira: https://issues.labcollab.net/browse/WATERTON-1049
-  design_doc: https://chorus.aws.dev/doc/SjhwsXSQpLtb/Waterton-blank-frame-mitigation-design （Chorus）
-  cr_or_gerrit: 暂无（实现未开始）；参考 Gerrit 2157267 曾整体关闭 with_metrics
-  related:
-    - WATERTON-962：父任务，三支柱（metric / block-write / log-push），本票 = metric 支柱；交付本指标不关闭 962
-    - WATERTON-842：Epic「Black screen monitoring and management plan」
-    - WATERTON-745：AAD 路径插桩，本票检测点复用其 instrumentation
-    - WATERTON-381：AAD 路径已知问题（与检测范围相关）
-    - PROJVEGA-363534：with_metrics 内存回归，本设计中延后处理（deferred）
+jira: https://issues.labcollab.net/browse/WATERTON-1049
 ---
 
 > **说明（阅读前）**：本票为**设计任务**（非 bug 排障），当前 JIRA 仍「开放」、实现未合入。本卡片按「案例总结模板」改编：bug 模板里的「排查过程」在此为**设计决策 / 开放问题收敛**过程。内容依据 `.kiro/specs/rgb-gain-violation-metrics/`（requirements / design / tasks）与 JIRA 票面重建；**本人口述的真实决策路径、量化影响、Lessons 定稿**均需本人补正。每条结论已标注【实机验证】/【推断】/【设计决策】/【待确认】。
+
+## Asset Links
+
+- **JIRA**
+  - https://issues.labcollab.net/browse/WATERTON-1049
+- **设计文档**
+  - https://chorus.aws.dev/doc/SjhwsXSQpLtb/Waterton-blank-frame-mitigation-design
+    - Chorus
+- **CR / Gerrit**
+  - 暂无（实现未开始）
+  - 参考 Gerrit 2157267 曾整体关闭 with_metrics
+- **关联**
+  - WATERTON-962
+    - 父任务，三支柱（metric / block-write / log-push），本票 = metric 支柱；交付本指标不关闭 962
+  - WATERTON-842
+    - Epic「Black screen monitoring and management plan」
+  - WATERTON-745
+    - AAD 路径插桩，本票检测点复用其 instrumentation
+  - WATERTON-381
+    - AAD 路径已知问题（与检测范围相关）
+  - PROJVEGA-363534
+    - with_metrics 内存回归，本设计中延后处理（deferred）
 
 ## 现象 (Symptom)
 
